@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Air Drawing System</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a0a;
+    font-family: 'Segoe UI', sans-serif;
+    overflow: hidden;
+    -webkit-user-select:none;
+    user-select: none;
+  }
+
+  #container {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #video {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    opacity: 0.35;
+    z-index: 1;
+  }
+
+  #canvas {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+    cursor: none;
+  }
+
+  /* Top toolbar */
+  #toolbar {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255,255,255,0.07);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 40px;
+    padding: 8px 16px;
+  }
+
+  .color-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s;
+  }
+  .color-btn:hover { transform: scale(1.2); }
+  .color-btn.active { border-color: #fff; transform: scale(1.25); }
+
+  #sep { width: 1px; height: 20px; background: rgba(255,255,255,0.2); margin: 0 4px; }
+
+  #size-slider {
+    -webkit-appearance: none;
+    width: 90px; height: 4px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px; outline: none;
+  }
+  #size-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: #00d4ff;
+    cursor: pointer;
+  }
+
+  #clear-btn {
+    background: rgba(255,60,60,0.7);
+    color: #fff;
+    border: none;
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.15s;
+  }
+  #clear-btn:hover { background: rgba(255,60,60,1); }
+
+  /* Status pill */
+  #status {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    background: rgba(0,0,0,0.55);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 30px;
+    padding: 8px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: rgba(255,255,255,0.75);
+  }
+  #gesture-indicator {
+    font-weight: 700;
+    font-size: 18px;
+  }
+
+  /* Legend */
+  #legend {
+    position: fixed;
+    right: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0,0,0,0.4);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 20px;
+    padding: 6px 12px;
+    font-size: 12px;
+    color: rgba(255,255,255,0.6);
+    white-space: nowrap;
+  }
+  .legend-item span:first-child { font-size: 16px; }
+
+  /* Loading overlay */
+  #loading {
+    position: fixed;
+    inset: 0;
+    background: #0a0a0a;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    color: #fff;
+    font-size: 16px;
+  }
+  .spinner {
+    width: 40px; height: 40px;
+    border: 3px solid rgba(255,255,255,0.1);
+    border-top-color: #00d4ff;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Cursor dot */
+  #cursor-dot {
+    position: fixed;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: #00d4ff;
+    pointer-events: none;
+    z-index: 9;
+    transform: translate(-50%, -50%);
+    transition: background 0.1s;
+    box-shadow: 0 0 10px currentColor;
+  }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div>Loading MediaPipe Hands…</div>
+</div>
+
+<div id="container">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<!-- Toolbar -->
+<div id="toolbar">
+  <div class="color-btn active" style="background:#00d4ff" data-color="#00d4ff"></div>
+  <div class="color-btn" style="background:#ff4d4d" data-color="#ff4d4d"></div>
+  <div class="color-btn" style="background:#4dff91" data-color="#4dff91"></div>
+  <div class="color-btn" style="background:#ffdd4d" data-color="#ffdd4d"></div>
+  <div class="color-btn" style="background:#ff7bff" data-color="#ff7bff"></div>
+  <div class="color-btn" style="background:#ff9a3c" data-color="#ff9a3c"></div>
+  <div class="color-btn" style="background:#ffffff" data-color="#ffffff"></div>
+  <div id="sep"></div>
+  <label for="size-slider" style="font-size:12px;color:rgba(255,255,255,0.7)">Size</label>
+  <input type="range" id="size-slider" min="2" max="20" value="5">
+  <div id="sep"></div>
+  <button id="clear-btn">Clear</button>
+</div>
+
+<!-- Gesture legend -->
+<div id="legend">
+  <div class="legend-item"><span>☝️</span><span>Draw</span></div>
+  <div class="legend-item"><span>✋</span><span>Erase</span></div>
+  <div class="legend-item"><span>✊</span><span>Pause</span></div>
+  <div class="legend-item"><span>🤏</span><span>Move</span></div>
+</div>
+
+<!-- Status bar -->
+<div id="status">
+  <span id="gesture-indicator">✋</span>
+  <span id="gesture-label">Show hand to start</span>
+  <span id="fps-counter" style="opacity:0.4;font-size:11px">0 fps</span>
+</div>
+
+<div id="cursor-dot"></div>
+
+<!-- MediaPipe CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+const video   = document.getElementById('video');
+const canvas  = document.getElementById('canvas');
+const ctx     = canvas.getContext('2d');
+const loading = document.getElementById('loading');
+const cursorDot = document.getElementById('cursor-dot');
+const gestureIndicator = document.getElementById('gesture-indicator');
+const gestureLabel = document.getElementById('gesture-label');
+const fpsCounter = document.getElementById('fps-counter');
+const sizeSlider = document.getElementById('size-slider');
+
+// ── State ──────────────────────────────────────────────────
+let currentColor = '#00d4ff';
+let brushSize    = 5;
+let isDrawing    = false;
+let lastX = null, lastY = null;
+let offsetX = 0, offsetY = 0;   // for move/pan
+let panStartX = null, panStartY = null;
+let panRefX = null, panRefY = null;
+let gesture = 'none';
+
+// Smooth coordinates to filter hand tracking jitter
+let smoothedX = null, smoothedY = null;
+let smoothedMidX = null, smoothedMidY = null;
+
+// Drawing layers: we composite drawing canvas + pan offset
+const offCanvas = document.createElement('canvas');
+const offCtx    = offCanvas.getContext('2d');
+
+let fpsFrames = 0, fpsLast = performance.now();
+
+// ── Resize ─────────────────────────────────────────────────
+function resize() {
+  const W = window.innerWidth, H = window.innerHeight;
+  canvas.width  = W; canvas.height  = H;
+  offCanvas.width = W; offCanvas.height = H;
+  render();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Color buttons ──────────────────────────────────────────
+document.querySelectorAll('.color-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.color-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentColor = btn.dataset.color;
+    cursorDot.style.background = currentColor;
+  });
+});
+
+sizeSlider.addEventListener('input', () => { brushSize = +sizeSlider.value; });
+document.getElementById('clear-btn').addEventListener('click', clearCanvas);
+
+function clearCanvas() {
+  offCtx.clearRect(0, 0, offCanvas.width, offCanvas.height);
+  render();
+}
+
+// ── Render composite ───────────────────────────────────────
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(offCanvas, offsetX, offsetY);
+}
+
+// ── Gesture detection ──────────────────────────────────────
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function detectGesture(landmarks) {
+  // landmarks[0] = wrist
+  // fingertips: 4=thumb, 8=index, 12=middle, 16=ring, 20=pinky
+  // knuckles (pip): 6=index, 10=middle, 14=ring, 18=pinky
+
+  const tip  = i => landmarks[i];
+  const pip  = i => landmarks[i - 2];
+  const mcp  = i => landmarks[i - 3];
+
+  const fingerUp = tipIdx => tip(tipIdx).y < pip(tipIdx).y;
+
+  const indexUp  = fingerUp(8);
+  const middleUp = fingerUp(12);
+  const ringUp   = fingerUp(16);
+  const pinkyUp  = fingerUp(20);
+
+  // Thumb: compare to its mcp differently
+  const thumbUp = tip(4).x < landmarks[3].x; // mirrored
+
+  const upCount = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
+
+  // Pinch (thumb + index close)
+  const pinchDist = dist(tip(4), tip(8));
+  const palmSize  = dist(landmarks[0], landmarks[9]);
+  const pinchRatio = pinchDist / palmSize;
+
+  if (pinchRatio < 0.25) return 'pinch';      // 🤏 Move
+  if (upCount === 0)     return 'fist';        // ✊ Pause
+  if (indexUp && upCount === 1) {
+    // Prevent accidental drawings when pinching/unpinching by introducing a pinchRatio buffer zone
+    if (pinchRatio < 0.45) return 'other';
+    return 'draw'; // ☝️ Draw
+  }
+  if (upCount >= 4)      return 'palm';        // ✋ Erase
+  return 'other';
+}
+
+// ── MediaPipe callback ─────────────────────────────────────
+function onResults(results) {
+  // FPS
+  fpsFrames++;
+  const now = performance.now();
+  if (now - fpsLast > 1000) {
+    fpsCounter.textContent = Math.round(fpsFrames * 1000 / (now - fpsLast)) + ' fps';
+    fpsFrames = 0; fpsLast = now;
+  }
+
+  if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+    gesture = 'none';
+    setGestureUI('none');
+    lastX = lastY = null;
+    isDrawing = false;
+    smoothedX = smoothedY = null;
+    smoothedMidX = smoothedMidY = null;
+    render();
+    return;
+  }
+
+  const lm  = results.multiHandLandmarks[0];
+  const g   = detectGesture(lm);
+  gesture = g;
+
+  // Index fingertip position (mirrored to match video)
+  const rawX = lm[8].x;
+  const rawY = lm[8].y;
+  const W = canvas.width, H = canvas.height;
+  // mirror X since video is mirrored
+  const fx = (1 - rawX) * W;
+  const fy = rawY * H;
+
+  // Smooth coordinates to reduce raw input jitter
+  if (smoothedX === null) {
+    smoothedX = fx;
+    smoothedY = fy;
+  } else {
+    smoothedX = 0.45 * fx + 0.55 * smoothedX;
+    smoothedY = 0.45 * fy + 0.55 * smoothedY;
+  }
+
+  // Cursor dot positioning
+  cursorDot.style.left = smoothedX + 'px';
+  cursorDot.style.top  = smoothedY + 'px';
+
+  if (g === 'draw') {
+    setGestureUI('draw');
+    cursorDot.style.background = currentColor;
+    if (lastX !== null) {
+      // Glow effect (thicker, semi-transparent line) - high performance replacement for shadowBlur
+      offCtx.strokeStyle = currentColor;
+      offCtx.globalAlpha = 0.3;
+      offCtx.lineWidth   = brushSize * 2.5;
+      offCtx.lineCap     = 'round';
+      offCtx.lineJoin    = 'round';
+      offCtx.beginPath();
+      offCtx.moveTo(lastX - offsetX, lastY - offsetY);
+      offCtx.lineTo(smoothedX - offsetX, smoothedY - offsetY);
+      offCtx.stroke();
+
+      // Core line (thinner, solid line)
+      offCtx.globalAlpha = 1.0;
+      offCtx.lineWidth   = brushSize;
+      offCtx.beginPath();
+      offCtx.moveTo(lastX - offsetX, lastY - offsetY);
+      offCtx.lineTo(smoothedX - offsetX, smoothedY - offsetY);
+      offCtx.stroke();
+    }
+    lastX = smoothedX; lastY = smoothedY;
+    isDrawing = true;
+
+  } else if (g === 'palm') {
+    setGestureUI('palm');
+    cursorDot.style.background = '#ff4d4d';
+    // Erase with open palm: erase circle around index tip (using smoothed coordinates)
+    offCtx.globalCompositeOperation = 'destination-out';
+    offCtx.beginPath();
+    offCtx.arc(smoothedX - offsetX, smoothedY - offsetY, 30, 0, Math.PI * 2);
+    offCtx.fill();
+    offCtx.globalCompositeOperation = 'source-over';
+    lastX = lastY = null; isDrawing = false;
+
+  } else if (g === 'fist') {
+    setGestureUI('fist');
+    cursorDot.style.background = '#888';
+    lastX = lastY = null; isDrawing = false;
+
+  } else if (g === 'pinch') {
+    setGestureUI('pinch');
+    cursorDot.style.background = '#ffdd4d';
+    const thumbX = (1 - lm[4].x) * W;
+    const thumbY = lm[4].y * H;
+    const midX = (fx + thumbX) / 2;
+    const midY = (fy + thumbY) / 2;
+    if (panStartX !== null) {
+      // Smooth the panning movement to prevent jitter/shaking
+      smoothedMidX = 0.3 * midX + 0.7 * smoothedMidX;
+      smoothedMidY = 0.3 * midY + 0.7 * smoothedMidY;
+      offsetX += smoothedMidX - panRefX;
+      offsetY += smoothedMidY - panRefY;
+      panRefX = smoothedMidX;
+      panRefY = smoothedMidY;
+    } else {
+      smoothedMidX = midX;
+      smoothedMidY = midY;
+      panStartX = midX; panStartY = midY;
+      panRefX = midX; panRefY = midY;
+    }
+    lastX = lastY = null; isDrawing = false;
+
+  } else {
+    setGestureUI('other');
+    cursorDot.style.background = '#fff';
+    lastX = lastY = null; isDrawing = false;
+    panStartX = null;
+  }
+
+  if (g !== 'pinch') {
+    panStartX = null;
+    panRefX = null;
+    panRefY = null;
+    smoothedMidX = null;
+    smoothedMidY = null;
+  }
+
+  render();
+}
+
+function setGestureUI(g) {
+  const map = {
+    draw:  ['☝️', 'Drawing'],
+    palm:  ['✋', 'Erasing'],
+    fist:  ['✊', 'Paused'],
+    pinch: ['🤏', 'Moving'],
+    other: ['🖐️', 'Gesture not recognized'],
+    none:  ['👋', 'Show your hand'],
+  };
+  const [icon, label] = map[g] || map['none'];
+  gestureIndicator.textContent = icon;
+  gestureLabel.textContent = label;
+}
+
+// ── Start MediaPipe ────────────────────────────────────────
+async function init() {
+  const hands = new Hands({
+    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6,
+  });
+
+  hands.onResults(onResults);
+
+  const camera = new Camera(video, {
+    onFrame: async () => { await hands.send({ image: video }); },
+    width: 1280, height: 720,
+  });
+
+  await camera.start();
+  loading.style.display = 'none';
+}
+
+init().catch(err => {
+  loading.innerHTML = `<div style="color:#ff6b6b;text-align:center;padding:20px">
+    <div style="font-size:40px">⚠️</div>
+    <div style="margin-top:12px;font-size:15px">Camera access required.<br>${err.message}</div>
+  </div>`;
+});
+</script>
+</body>
+</html>
